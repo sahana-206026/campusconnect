@@ -27,7 +27,7 @@ supabase: Client = create_client(
 def add_cors_headers(response):
     response.headers["Access-Control-Allow-Origin"] = "*"
     response.headers["Access-Control-Allow-Headers"] = "Content-Type"
-    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, PATCH, DELETE, OPTIONS"
     return response
 
 
@@ -44,12 +44,21 @@ def is_uuid(value):
 @app.errorhandler(APIError)
 def handle_database_error(error):
     code = getattr(error, "code", None)
+    message = str(getattr(error, "message", "") or "")
     if code == "23505":
         return jsonify(error="Registration already exists"), 409
+    if code == "23514":
+        if "at capacity" in message.lower():
+            return jsonify(error="Event is at capacity"), 409
+        return jsonify(error="Event capacity cannot be lower than its registrations"), 409
+    if code == "55000":
+        return jsonify(error="Registration is closed for this event"), 409
     if code == "23503":
+        if message.lower() == "event not found":
+            return jsonify(error="Event not found"), 404
         return jsonify(error="Referenced user or event does not exist"), 400
 
-    app.logger.error("Database request failed (code=%s)", code)
+    app.logger.error("Database request failed (code=%s, message=%s)", code, message)
     return jsonify(error="Database request failed"), 500
 
 
@@ -60,7 +69,10 @@ def index():
         endpoints=[
             "GET /api/events",
             "GET /api/events/<id>",
+            "POST /api/events",
+            "PATCH /api/events/<id>",
             "POST /api/registrations",
+            "DELETE /api/registrations",
             "GET /api/me/registrations?user_id=<uuid>",
             "GET /api/events/<id>/registrations",
         ],
@@ -94,7 +106,78 @@ def get_event(event_id):
     return jsonify(response.data[0])
 
 
-@app.post("/api/registrations")
+def valid_capacity(value):
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+@app.post("/api/events")
+def create_event():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Request body must be a JSON object"), 400
+
+    organizer_id = payload.get("organizer_id")
+    title = payload.get("title")
+    capacity = payload.get("capacity")
+    if not is_uuid(organizer_id):
+        return jsonify(error="organizer_id must be a UUID"), 400
+    if not isinstance(title, str) or not title.strip():
+        return jsonify(error="title is required"), 400
+    if not valid_capacity(capacity):
+        return jsonify(error="capacity must be a positive integer"), 400
+
+    response = (
+        supabase.table("events")
+        .insert(
+            {
+                "organizer_id": organizer_id,
+                "title": title.strip(),
+                "capacity": capacity,
+                "status": "open",
+            }
+        )
+        .select("id,organizer_id,title,capacity,status")
+        .execute()
+    )
+    if not response.data:
+        return jsonify(error="Unable to confirm event creation"), 500
+    return jsonify(response.data[0]), 201
+
+
+@app.patch("/api/events/<event_id>")
+def update_event(event_id):
+    if not is_uuid(event_id):
+        return jsonify(error="event id must be a UUID"), 400
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Request body must be a JSON object"), 400
+
+    title = payload.get("title")
+    capacity = payload.get("capacity")
+    status = payload.get("status")
+    if not isinstance(title, str) or not title.strip():
+        return jsonify(error="title is required"), 400
+    if not valid_capacity(capacity):
+        return jsonify(error="capacity must be a positive integer"), 400
+    if status not in {"open", "closed", "archived"}:
+        return jsonify(error="status must be open, closed, or archived"), 400
+
+    response = supabase.rpc(
+        "update_event_safely",
+        {
+            "p_event_id": event_id,
+            "p_title": title.strip(),
+            "p_capacity": capacity,
+            "p_status": status,
+        },
+    ).execute()
+    if not response.data:
+        return jsonify(error="Event not found"), 404
+    row = response.data[0] if isinstance(response.data, list) else response.data
+    return jsonify(row)
+
+
+@app.route("/api/registrations", methods=["POST", "DELETE"])
 def create_registration():
     payload = request.get_json(silent=True)
     if not isinstance(payload, dict):
@@ -105,51 +188,22 @@ def create_registration():
     if not is_uuid(user_id) or not is_uuid(event_id):
         return jsonify(error="user_id and event_id must be UUIDs"), 400
 
-    event_response = (
-        supabase.table("events")
-        .select("id,capacity")
-        .eq("id", event_id)
-        .limit(1)
-        .execute()
+    rpc_name = (
+        "register_for_event_safely"
+        if request.method == "POST"
+        else "cancel_registration_safely"
     )
-    if not event_response.data:
-        return jsonify(error="Event not found"), 404
-
-    existing = (
-        supabase.table("registrations")
-        .select("id")
-        .eq("user_id", user_id)
-        .eq("event_id", event_id)
-        .limit(1)
-        .execute()
-    )
-    if existing.data:
-        return jsonify(error="User is already registered for this event"), 409
-
-    capacity = event_response.data[0].get("capacity")
-    if capacity is not None:
-        registrations = (
-            supabase.table("registrations")
-            .select("id", count="exact")
-            .eq("event_id", event_id)
-            .execute()
-        )
-        if registrations.count is None:
-            app.logger.error("Database did not return the registration count")
-            return jsonify(error="Unable to verify event capacity"), 500
-        if registrations.count >= capacity:
-            return jsonify(error="Event is at capacity"), 409
-
-    response = (
-        supabase.table("registrations")
-        .insert({"user_id": user_id, "event_id": event_id})
-        .select("id,user_id,event_id,created_at")
-        .execute()
-    )
+    response = supabase.rpc(
+        rpc_name,
+        {"p_user_id": user_id, "p_event_id": event_id},
+    ).execute()
     if not response.data:
+        if request.method == "DELETE":
+            return jsonify(error="Registration not found"), 404
         app.logger.error("Database did not return the created registration")
         return jsonify(error="Unable to confirm registration"), 500
-    return jsonify(response.data[0]), 201
+    row = response.data[0] if isinstance(response.data, list) else response.data
+    return jsonify(row), 201 if request.method == "POST" else 200
 
 
 @app.get("/api/me/registrations")
