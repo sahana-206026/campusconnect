@@ -23,14 +23,24 @@ async function api(path, options = {}) {
     throw new Error("The deployed API URL must use HTTPS.");
   }
 
-  const response = await fetch(`${baseUrl.toString().replace(/\/+$/, "")}${path}`, {
-    ...options,
-    headers: {
-      Accept: "application/json",
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...options.headers,
-    },
-  });
+  let response;
+  try {
+    response = await fetch(`${baseUrl.toString().replace(/\/+$/, "")}${path}`, {
+      ...options,
+      headers: {
+        Accept: "application/json",
+        ...(options.body ? { "Content-Type": "application/json" } : {}),
+        ...options.headers,
+      },
+    });
+  } catch (requestError) {
+    if (requestError instanceof TypeError) {
+      throw new Error(
+        `Could not reach the Flask API at ${baseUrl.origin}. Check that VITE_API_BASE_URL points to your Render API service, not the frontend website, and that API CORS is enabled.`,
+      );
+    }
+    throw requestError;
+  }
   const body = await response.text();
   let payload = null;
   if (body) {

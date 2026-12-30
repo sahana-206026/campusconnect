@@ -69,16 +69,23 @@ untrusted users or use it for private data.
 Import this repository into Vercel and set the project **Root Directory** to
 `frontend` (leave “Include files outside the root directory” disabled). Vercel
 uses `frontend/vercel.json` for the Vite build, `dist` output, and SPA history
-fallback. Set this environment variable for Production (and Preview if those
-deployments should use the API):
+fallback. First deploy the Flask service from `render.yaml` as a Render
+Blueprint, then confirm its `/` endpoint returns the `CampusConnect API` JSON
+health response.
+Then set this environment variable for Production (and Preview if those
+deployments should use the API). It must be the **Flask API service URL**, not
+the public frontend URL:
 
 ```text
-VITE_API_BASE_URL=https://<your-render-service>.onrender.com
+VITE_API_BASE_URL=https://campusconnect-api.onrender.com
 ```
 
-Redeploy after adding or changing the variable. Production builds require the
-API URL to use HTTPS. Keep `SUPABASE_URL` and `SUPABASE_KEY` only in Render's
-backend environment; do not add them to Vercel.
+If Render assigns a different service URL, use that exact URL instead. The
+frontend URL should serve the CampusConnect page; the API URL should return JSON
+at `/` and JSON event data at `/api/events`. Redeploy the frontend after adding
+or changing the variable. Production builds require the API URL to use HTTPS.
+Keep `SUPABASE_URL` and `SUPABASE_KEY` only in Render's backend environment; do
+not add them to Vercel.
 
 ## Deploy to Render
 
