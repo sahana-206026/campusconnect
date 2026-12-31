@@ -26,8 +26,10 @@ also not persisted.
 ## Run locally
 
 1. Create `backend/.env` from `backend/.env.example` and set `SUPABASE_URL`
-   and `SUPABASE_KEY`. Keep the key on the server; do not put it in frontend
-   environment variables.
+   and `SUPABASE_KEY`. For this no-auth API, `SUPABASE_KEY` must be the
+   Supabase `service_role` key (server-side only), or the database must have
+   equivalent policies granting the API operations. Never put this key in
+   frontend environment variables.
 2. Install and run the API:
 
    ```powershell

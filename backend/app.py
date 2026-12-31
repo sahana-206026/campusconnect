@@ -57,6 +57,30 @@ def handle_database_error(error):
         if message.lower() == "event not found":
             return jsonify(error="Event not found"), 404
         return jsonify(error="Referenced user or event does not exist"), 400
+    if code == "42501":
+        return jsonify(
+            error=(
+                "Database permission denied. Check that the Render backend uses "
+                "the Supabase service_role key in SUPABASE_KEY and that the "
+                "registrations table permits this operation."
+            )
+        ), 500
+    if code in {"PGRST202", "42883"}:
+        return jsonify(
+            error=(
+                "The atomic event database function is missing or has a "
+                "different signature. Run backend/supabase/atomic_event_workflows.sql "
+                "in the Supabase SQL editor."
+            )
+        ), 500
+    if code == "42804":
+        return jsonify(
+            error=(
+                "The atomic event database function return types do not match "
+                "the registrations table. Check the registrations column types "
+                "and update the SQL function before retrying."
+            )
+        ), 500
 
     app.logger.error("Database request failed (code=%s, message=%s)", code, message)
     return jsonify(error="Database request failed"), 500

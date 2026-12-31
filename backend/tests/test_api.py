@@ -154,6 +154,33 @@ class EventApiTests(unittest.TestCase):
         self.assertIn("POST", response.headers["Access-Control-Allow-Methods"])
         self.assertIn("Content-Type", response.headers["Access-Control-Allow-Headers"])
 
+    def test_registration_reports_missing_atomic_function(self):
+        self.supabase.rpc.return_value.execute.side_effect = backend.APIError(
+            {"code": "PGRST202", "message": "Could not find function in schema cache"}
+        )
+
+        response = self.client.post(
+            "/api/registrations",
+            json={"user_id": STUDENT_ID, "event_id": EVENT_ID},
+        )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("atomic event database function is missing", response.get_json()["error"])
+        self.assertIn("atomic_event_workflows.sql", response.get_json()["error"])
+
+    def test_registration_reports_database_permission_error(self):
+        self.supabase.rpc.return_value.execute.side_effect = backend.APIError(
+            {"code": "42501", "message": "new row violates row-level security policy"}
+        )
+
+        response = self.client.post(
+            "/api/registrations",
+            json={"user_id": STUDENT_ID, "event_id": EVENT_ID},
+        )
+
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("service_role key", response.get_json()["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
